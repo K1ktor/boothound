@@ -26,6 +26,16 @@ struct Cli {
     /// Zapisz samodzielny raport HTML z rysunkiem łańcucha rozruchu (jedyny zapis, o który prosisz sam).
     #[arg(long, value_name = "PLIK")]
     html: Option<PathBuf>,
+
+    /// Wypisz raport jako JSON (kontrakt maszynowy, pole "schema": 1).
+    #[arg(long)]
+    json: bool,
+
+    /// Pozwól na sudo do konkretnych odczytów wymagających roota (nagłówek LUKS).
+    /// Przed każdym boothound wypisze na stderr, co czyta i po co. Bez tej flagi
+    /// takie fakty są nieznane.
+    #[arg(long)]
+    sudo: bool,
 }
 
 fn main() -> ExitCode {
@@ -39,15 +49,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
         Some(r) => sys::Sys::with_root(r.clone()),
-        None => sys::Sys::live(),
+        None => sys::Sys::live().with_sudo(cli.sudo),
     };
 
     let facts = facts::collect(&sys);
     let paths = paths::evaluate(&facts);
-    print!("{}", report::text(&facts, &paths, sys.root()));
-    let color = std::io::IsTerminal::is_terminal(&std::io::stdout())
-        && std::env::var_os("NO_COLOR").is_none();
-    print!("\n{}", viz::ascii(&facts, &paths, color));
     if let Some(out) = &cli.html
         && let Err(e) = std::fs::write(out, viz::html(&facts, &paths, sys.root()))
     {
@@ -58,9 +64,28 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    if paths.iter().all(|p| p.state == paths::State::Closed) {
-        ExitCode::SUCCESS
+    if cli.json {
+        let host = hostname(&sys);
+        let v = report::json(&facts, &paths, sys.root(), host.as_deref());
+        println!("{}", serde_json::to_string_pretty(&v).expect("JSON"));
     } else {
-        ExitCode::from(1)
+        print!("{}", report::text(&facts, &paths, sys.root()));
+        let color = std::io::IsTerminal::is_terminal(&std::io::stdout())
+            && std::env::var_os("NO_COLOR").is_none();
+        print!("\n{}", viz::ascii(&facts, &paths, color));
     }
+    ExitCode::from(paths::exit_code(&paths))
+}
+
+/// Nazwa hosta: na żywo z jądra, w obrazie z /etc/hostname.
+fn hostname(sys: &sys::Sys) -> Option<String> {
+    let path = if sys.is_live() {
+        "/proc/sys/kernel/hostname"
+    } else {
+        "/etc/hostname"
+    };
+    sys.read(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
