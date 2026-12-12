@@ -21,6 +21,16 @@ struct Cli {
     /// Czytaj pliki z zamontowanego obrazu VM lub szablonu zamiast z działającego systemu.
     #[arg(long, value_name = "KATALOG")]
     root: Option<PathBuf>,
+
+    /// Wypisz raport jako JSON (kontrakt maszynowy, pole "schema": 1).
+    #[arg(long)]
+    json: bool,
+
+    /// Pozwól na sudo do konkretnych odczytów wymagających roota (nagłówek LUKS).
+    /// Przed każdym boothound wypisze na stderr, co czyta i po co. Bez tej flagi
+    /// takie fakty są nieznane.
+    #[arg(long)]
+    sudo: bool,
 }
 
 fn main() -> ExitCode {
@@ -34,16 +44,30 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
         Some(r) => sys::Sys::with_root(r.clone()),
-        None => sys::Sys::live(),
+        None => sys::Sys::live().with_sudo(cli.sudo),
     };
 
     let facts = facts::collect(&sys);
     let paths = paths::evaluate(&facts);
-    print!("{}", report::text(&facts, &paths, sys.root()));
-
-    if paths.iter().all(|p| p.state == paths::State::Closed) {
-        ExitCode::SUCCESS
+    if cli.json {
+        let host = hostname(&sys);
+        let v = report::json(&facts, &paths, sys.root(), host.as_deref());
+        println!("{}", serde_json::to_string_pretty(&v).expect("JSON"));
     } else {
-        ExitCode::from(1)
+        print!("{}", report::text(&facts, &paths, sys.root()));
     }
+    ExitCode::from(paths::exit_code(&paths))
+}
+
+/// Nazwa hosta: na żywo z jądra, w obrazie z /etc/hostname.
+fn hostname(sys: &sys::Sys) -> Option<String> {
+    let path = if sys.is_live() {
+        "/proc/sys/kernel/hostname"
+    } else {
+        "/etc/hostname"
+    };
+    sys.read(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }

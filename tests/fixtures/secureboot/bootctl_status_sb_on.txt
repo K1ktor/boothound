@@ -1,0 +1,12 @@
+System:
+      Firmware: UEFI 2.70 (EDK II 1.00)
+ Firmware Arch: x64
+   Secure Boot: enabled (user)
+  TPM2 Support: yes
+  Measured UKI: yes
+  Boot into FW: supported
+
+Current Boot Loader:
+      Product: systemd-boot 256.7-1-arch
+     Features: ✓ Boot counting
+               ✓ Menu timeout control

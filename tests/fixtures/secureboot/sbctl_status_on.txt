@@ -1,0 +1,5 @@
+Installed:	✓ sbctl is installed
+Owner GUID:	a9fbbdb7-a05f-48d5-b63a-08c5df45ee70
+Setup Mode:	✓ Disabled
+Secure Boot:	✓ Enabled
+Vendor Keys:	none

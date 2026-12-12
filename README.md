@@ -12,27 +12,37 @@ Projekt na zajęcia z bezpieczeństwa (BSI). Pełny plan: [docs/plan.md](docs/pl
 cargo build --release
 ./target/release/boothound                  # działający system, jako zwykły user
 ./target/release/boothound --root /mnt/img  # zamontowany obraz VM lub szablon
+./target/release/boothound --json           # kontrakt maszynowy, pole "schema": 1
+./target/release/boothound --sudo           # pozwól na sudo do odczytu nagłówka LUKS
 ```
+
+Bez `--sudo` nagłówek LUKS czyta się tylko jako root (albo z grupą `disk`); inaczej fakt „LUKS z TPM2” jest nieznany, a ścieżka 5 razem z nim. Z `--sudo` boothound przed odczytem wypisze na stderr, co czyta i po co.
 
 Kod wyjścia: `0` tylko gdy wszystkie ścieżki są potwierdzone jako zamknięte, `1` gdy któraś jest otwarta albo nieznana, `2` przy błędnym użyciu.
 
-## Stan (MVP, krok 2 planu)
+## Stan (krok 3 planu)
 
-| Fakt | Stan |
-|---|---|
-| Groźne parametry teraz (`/proc/cmdline`) | ✓ |
-| Te same na stałe (`/etc/default/grub`, `loader/entries/*.conf`, `/etc/kernel/cmdline`) | ✓ |
-| Debug shell na konsoli szeregowej | ✓ |
-| `debug-shell.service` (włączona / działa / zamaskowana) | ✓ |
-| Hasło GRUB (`superusers` + `password_pbkdf2`, też `user.cfg`) | ✓ |
-| Edytor systemd-boot | ✓ |
-| Secure Boot | ✓ zmienna EFI; `bootctl`/`sbctl` w kroku 3 |
-| UKI z wbudowaną cmdline | krok 3 |
-| LUKS z TPM2 | krok 3 |
-| Ślad w dzienniku | krok 3 |
-| Hasło firmware, rozruch z USB | zawsze nieznane |
+| Fakt | Źródło | Root? |
+|---|---|---|
+| Groźne parametry teraz | `/proc/cmdline` | nie |
+| Te same na stałe | `/etc/default/grub`, `loader/entries/*.conf`, `/etc/kernel/cmdline` | zwykle nie |
+| Debug shell na konsoli szeregowej | jak wyżej | nie |
+| `debug-shell.service` (włączona / działa / zamaskowana) | `systemctl`, w obrazie dowiązania | nie |
+| Hasło GRUB (`superusers` + `password_pbkdf2`, też `user.cfg`) | `grub.cfg` | czasem |
+| Edytor systemd-boot | `loader.conf` | czasem |
+| Secure Boot | zmienna EFI `SecureBoot`, zapasowo `bootctl status`, `sbctl status` | nie |
+| UKI z wbudowaną cmdline | sekcja `.cmdline` w `EFI/Linux/*.efi` (nagłówek PE czytany wprost, bez ukify) | czasem |
+| LUKS z TPM2: PCR-y, PIN | `/proc/self/mountinfo` + `/sys/class/block` (czy `/` jest na dm-crypt), `cryptsetup luksDump` | tak (nagłówek) |
+| Ślad w dzienniku | `journalctl -u debug-shell.service`, w obrazie `--directory` | grupa systemd-journal |
+| Hasło firmware, rozruch z USB | nie da się sprawdzić z systemu | zawsze nieznane |
 
-Ścieżki 1–3 są oceniane; 4–6 raportowane jako nieznane do kroku 3. `--json` (z polem `schema: 1`) w kroku 3.
+Wszystkie sześć ścieżek jest ocenianych:
+
+- **4** (initrd): `rd.systemd.debug_shell` teraz albo na stałe. W `--root` liczy się tylko konfiguracja.
+- **5** (dane): otwarta, gdy `/` jest nieszyfrowany albo któryś token TPM2 odblokowuje bez PIN-u i bez PCR-u mierzącego cmdline (12 przy UKI i systemd-boot, 8 przy GRUB; podpisana polityka z PCR 11 też wiąże UKI). Samo hasło zamyka 5, ale nie 4. Token clevis jest nieznany, bo `luksDump` nie pokazuje jego polityki.
+- **6** (złoty obraz): to, co z ścieżki 1 leży na dysku i przejdzie do klona: parametr na stałe albo włączona jednostka, bez maski. Na obrazie przez `--root`, na żywym systemie z jego konfiguracji.
+
+`--json` (`schema: 1`): `host`, `coverage {checked, total, unknown}`, `exit_code`, `facts[] {id, label, state: known|unknown, value, source, reason}`, `paths[] {id, title, state: open|closed|unknown, severity, reason, why[], fix}`. Wartości z plików idą do JSON-a dosłownie, na terminal bez znaków sterujących.
 
 ## Architektura
 

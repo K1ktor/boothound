@@ -1,12 +1,17 @@
-//! Raport tekstowy. Wartości z plików trafiają na terminal bez znaków
-//! sterujących (`clean`); JSON (krok 3) dostanie je dosłownie.
+//! Raport tekstowy i JSON. Wartości z plików trafiają na terminal bez znaków
+//! sterujących (`clean`), a do JSON-a dosłownie (serde i tak je escapuje).
 
 use crate::fact::Fact;
 use crate::facts::grub::GrubState;
+use crate::facts::journal::JournalHistory;
+use crate::facts::luks::LuksState;
 use crate::facts::sdboot::SdbootState;
 use crate::facts::{Facts, TOTAL_FACTS};
 use crate::paths::{AttackPath, Severity, State};
+use serde::Serialize;
+use serde_json::{Value, json};
 use std::fmt::Write;
+use std::path::Path;
 
 /// Zastępuje znaki sterujące (w tym ESC i nową linię) zapisem `\x..`,
 /// żeby zawartość plików nie mogła sterować terminalem ani udawać linii raportu.
@@ -42,6 +47,34 @@ fn hits(h: &[crate::facts::cmdline::Hit]) -> String {
         .map(|h| format!("{} ({}; {})", h.param, h.source, h.kind.note()))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn luks(l: &LuksState) -> String {
+    if !l.encrypted {
+        return "dysk nieszyfrowany".into();
+    }
+    let dev = l.device.as_deref().unwrap_or("?");
+    let mut parts: Vec<String> = l
+        .tpm2
+        .iter()
+        .map(|t| {
+            let pcrs: Vec<String> = t.pcrs.iter().map(u32::to_string).collect();
+            format!(
+                "TPM2 PCR {} {}",
+                if pcrs.is_empty() {
+                    "-".into()
+                } else {
+                    pcrs.join("+")
+                },
+                if t.pin { "z PIN-em" } else { "bez PIN-u" }
+            )
+        })
+        .collect();
+    parts.extend(l.other_tokens.iter().map(|t| format!("token {t}")));
+    if parts.is_empty() {
+        parts.push("tylko hasło".into());
+    }
+    format!("LUKS na {dev}: {}", parts.join(", "))
 }
 
 fn yes_no(b: &bool) -> String {
@@ -88,12 +121,18 @@ pub fn text(f: &Facts, paths: &[AttackPath], root: Option<&std::path::Path>) -> 
     });
     fact_line(&mut o, "Secure Boot", &f.secure_boot, yes_no);
     fact_line(&mut o, "UKI z wbudowaną cmdline", &f.uki_cmdline, yes_no);
-    fact_line(&mut o, "LUKS z TPM2", &f.luks_tpm, |s| s.clone());
+    fact_line(&mut o, "LUKS z TPM2", &f.luks_tpm, luks);
     fact_line(
         &mut o,
         "Debug shell w dzienniku",
         &f.journal_debug_shell,
-        yes_no,
+        |j| match j {
+            JournalHistory::NeverStarted => "nie uruchamiany (w zachowanym dzienniku)".into(),
+            JournalHistory::Started { count, last } => {
+                format!("uruchomiony {count} raz(y), ostatnio: {last}")
+            }
+            JournalHistory::NoAccess | JournalHistory::NoJournal => "brak dostępu".into(),
+        },
     );
     fact_line(&mut o, "Hasło firmware, rozruch z USB", &f.firmware, |s| {
         s.clone()
@@ -139,6 +178,87 @@ pub fn text(f: &Facts, paths: &[AttackPath], root: Option<&std::path::Path>) -> 
         paths.len()
     );
     o
+}
+
+/// Wersja kontraktu maszynowego. Zmiana niezgodna wstecz = nowy numer.
+pub const SCHEMA: u32 = 1;
+
+fn fact_json<T: Serialize>(id: &str, label: &str, f: &Fact<T>) -> Value {
+    match f {
+        Fact::Known { value, source } => json!({
+            "id": id, "label": label, "state": "known",
+            "value": value, "source": source, "reason": null,
+        }),
+        Fact::Unknown { reason } => json!({
+            "id": id, "label": label, "state": "unknown",
+            "value": null, "source": null, "reason": reason,
+        }),
+    }
+}
+
+/// Raport `--json` (schema: 1). Wartości z plików idą bez zmian.
+pub fn json(f: &Facts, paths: &[AttackPath], root: Option<&Path>, hostname: Option<&str>) -> Value {
+    let facts = vec![
+        fact_json("cmdline_runtime", "Groźne parametry teraz", &f.cmdline_now),
+        fact_json(
+            "cmdline_persistent",
+            "Groźne parametry na stałe",
+            &f.cmdline_persistent,
+        ),
+        fact_json(
+            "serial_debug_shell",
+            "Debug shell na konsoli szeregowej",
+            &f.serial_debug_shell,
+        ),
+        fact_json(
+            "debug_shell_unit",
+            "debug-shell.service",
+            &f.debug_shell_unit,
+        ),
+        fact_json("grub_password", "Hasło GRUB", &f.grub),
+        fact_json("sdboot_editor", "Edytor systemd-boot", &f.sdboot),
+        fact_json("secure_boot", "Secure Boot", &f.secure_boot),
+        fact_json("uki_cmdline", "UKI z wbudowaną cmdline", &f.uki_cmdline),
+        fact_json("luks_tpm", "LUKS z TPM2", &f.luks_tpm),
+        fact_json(
+            "debug_shell_history",
+            "Debug shell w dzienniku",
+            &f.journal_debug_shell,
+        ),
+        fact_json(
+            "firmware_password",
+            "Hasło firmware, rozruch z USB",
+            &f.firmware,
+        ),
+    ];
+    let checked = f.known_count();
+    let exit_code = crate::paths::exit_code(paths);
+    let paths: Vec<Value> = paths
+        .iter()
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "title": p.name,
+                "state": p.state,
+                "severity": p.severity,
+                "reason": p.why.join("; "),
+                "why": p.why,
+                "fix": if p.fix.is_empty() { Value::Null } else { Value::from(p.fix.join("\n")) },
+            })
+        })
+        .collect();
+    json!({
+        "schema": SCHEMA,
+        "version": env!("CARGO_PKG_VERSION"),
+        "host": {
+            "hostname": hostname,
+            "root": root.map(|r| r.display().to_string()),
+        },
+        "coverage": { "checked": checked, "total": TOTAL_FACTS, "unknown": TOTAL_FACTS - checked },
+        "exit_code": exit_code,
+        "facts": facts,
+        "paths": paths,
+    })
 }
 
 #[cfg(test)]
