@@ -1,0 +1,1 @@
+root=UUID=3f1c2a9e rw console=ttyS0,115200 systemd.debug_shell=ttyS0

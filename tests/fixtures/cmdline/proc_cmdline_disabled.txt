@@ -1,0 +1,1 @@
+initrd=\EFI\Linux\arch.efi root=PARTUUID=0a1b2c3d rw systemd.debug_shell=0 init=/usr/lib/systemd/systemd systemd.unit=multi-user.target

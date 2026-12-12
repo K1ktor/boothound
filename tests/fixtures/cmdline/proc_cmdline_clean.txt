@@ -1,0 +1,1 @@
+BOOT_IMAGE=/vmlinuz-6.8.0-49-generic root=UUID=3f1c2a9e-1d2b-4c55-9a7e-0b6a1f2d3c4e ro quiet splash vt.handoff=7
