@@ -6,6 +6,7 @@ mod facts;
 mod paths;
 mod report;
 mod sys;
+mod viz;
 
 use clap::Parser;
 use std::path::PathBuf;
@@ -21,6 +22,10 @@ struct Cli {
     /// Czytaj pliki z zamontowanego obrazu VM lub szablonu zamiast z działającego systemu.
     #[arg(long, value_name = "KATALOG")]
     root: Option<PathBuf>,
+
+    /// Zapisz samodzielny raport HTML z rysunkiem łańcucha rozruchu (jedyny zapis, o który prosisz sam).
+    #[arg(long, value_name = "PLIK")]
+    html: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -40,6 +45,18 @@ fn main() -> ExitCode {
     let facts = facts::collect(&sys);
     let paths = paths::evaluate(&facts);
     print!("{}", report::text(&facts, &paths, sys.root()));
+    let color = std::io::IsTerminal::is_terminal(&std::io::stdout())
+        && std::env::var_os("NO_COLOR").is_none();
+    print!("\n{}", viz::ascii(&facts, &paths, color));
+    if let Some(out) = &cli.html
+        && let Err(e) = std::fs::write(out, viz::html(&facts, &paths, sys.root()))
+    {
+        eprintln!(
+            "boothound: --html {}: {e}",
+            report::clean(&out.display().to_string())
+        );
+        return ExitCode::from(2);
+    }
 
     if paths.iter().all(|p| p.state == paths::State::Closed) {
         ExitCode::SUCCESS
