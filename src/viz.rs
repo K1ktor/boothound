@@ -488,6 +488,7 @@ mod tests {
             luks_tpm: Fact::unknown(u()),
             journal_debug_shell: Fact::unknown(u()),
             firmware: Fact::unknown(u()),
+            live: true,
         }
     }
 
@@ -565,7 +566,7 @@ mod tests {
         let v = serde_json::json!({"state": "unlocked", "why": "brak hasła", "x": null, "n": {"a": [1, 2]}});
         assert_eq!(
             value_text(&v),
-            "n: (a: 1; 2), state: unlocked, why: brak hasła"
+            "state: unlocked, why: brak hasła, n: (a: 1; 2)"
         );
         assert_eq!(value_text(&serde_json::json!([])), "brak");
     }
