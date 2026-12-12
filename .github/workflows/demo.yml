@@ -1,0 +1,14 @@
+name: demo
+on:
+  push:
+    paths: ["demo/**", ".github/workflows/demo.yml"]
+  pull_request:
+    paths: ["demo/**", ".github/workflows/demo.yml"]
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd demo
+          shellcheck -x -P SCRIPTDIR -P SCRIPTDIR/../lib -P SCRIPTDIR/../guest host/*.sh guest/*.sh lib/*.sh
