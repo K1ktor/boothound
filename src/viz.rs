@@ -442,7 +442,10 @@ pub fn html(f: &Facts, paths: &[AttackPath], root: Option<&Path>) -> String {
                 o.push_str("</ul>");
             }
             if p.state == State::Open && !p.fix.is_empty() {
-                let fixes: Vec<String> = p.fix.iter().map(|x| esc(x)).collect();
+                // Komendy naprawy bywają wieloliniowe (heredoc): czyścimy każdą linię osobno,
+                // żeby nowa linia nie zamieniła się w dosłowne \x0a.
+                let fixes: Vec<String> =
+                    p.fix.iter().flat_map(|x| x.split('\n')).map(esc).collect();
                 let _ = write!(o, "<div>Naprawa:</div><pre>{}</pre>", fixes.join("\n"));
             }
             o.push_str("</div>");
@@ -562,7 +565,7 @@ mod tests {
 
     #[test]
     fn values_read_like_text() {
-        let v = serde_json::json!({"state": "unlocked", "why": "brak hasła", "x": null, "n": {"a": [1, 2]}});
+        let v = serde_json::json!({"n": {"a": [1, 2]}, "state": "unlocked", "why": "brak hasła", "x": null});
         assert_eq!(
             value_text(&v),
             "n: (a: 1; 2), state: unlocked, why: brak hasła"
@@ -590,7 +593,10 @@ mod tests {
     fn html_has_every_link_and_fix_only_for_open() {
         let f = sys_free_unknown();
         let mut p = all([Open, Closed, Closed, Closed, Closed, Closed]);
-        p[0].fix = vec!["sudo systemctl mask debug-shell.service".into()];
+        p[0].fix = vec![
+            "sudo systemctl mask debug-shell.service".into(),
+            "cat <<'EOF'\nlinia 2\nEOF".into(),
+        ];
         p[1].fix = vec!["nie-pokazuj-mnie".into()];
         let h = html(&f, &p, Some(Path::new("/mnt/obraz")));
         for id in [
@@ -604,6 +610,8 @@ mod tests {
             assert!(h.contains(&format!(r#"<section id="{id}""#)), "{id}");
         }
         assert!(h.contains("systemctl mask"));
+        assert!(h.contains("cat &lt;&lt;&#39;EOF&#39;\nlinia 2\nEOF</pre>"));
+        assert!(!h.contains("\\x0a"));
         assert!(!h.contains("nie-pokazuj-mnie"));
         assert!(h.contains("obraz /mnt/obraz"));
         assert!(h.contains(r#"class="link open""#));
