@@ -1,0 +1,2 @@
+# <name>  <device>                                   <key>  <options>
+luks-root UUID=3f1c2a8e-5b6d-4e0f-9a7b-1c2d3e4f5a6b  none   tpm2-device=auto,discard
