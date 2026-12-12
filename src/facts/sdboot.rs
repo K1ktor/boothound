@@ -33,8 +33,10 @@ pub fn parse_editor(loader_conf: &str) -> Option<bool> {
 pub fn parse_loader_info(bytes: &[u8]) -> Option<String> {
     let body = bytes.get(4..)?;
     let u16s: Vec<u16> = body
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .take_while(|&c| c != 0)
         .collect();
     Some(String::from_utf16_lossy(&u16s))
